@@ -4,6 +4,7 @@ import com.example.wallet.data.TransactionEventHistory;
 import com.example.wallet.data.Wallet;
 import com.example.wallet.dto.BalanceUpdateRequest;
 import com.example.wallet.dto.TransactionFailedRetryEvent;
+import com.example.wallet.dto.WalletEvent;
 import com.example.wallet.exception.WalletNotFoundException;
 import com.example.wallet.exception.WalletUpdateException;
 import com.example.wallet.repository.WalletRepository;
@@ -15,9 +16,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -29,12 +32,14 @@ public class WalletService {
     private final ObjectMapper objectMapper;
     private final EntityManager entityManager;
     private final TransactionTrackingService transactionTrackingService;
+    private final AnalyticsServiceClient analyticsServiceClient;
 
-    public WalletService(WalletRepository walletRepository, EntityManager entityManager, TransactionTrackingService transactionTrackingService) {
+    public WalletService(WalletRepository walletRepository, EntityManager entityManager, TransactionTrackingService transactionTrackingService, AnalyticsServiceClient analyticsServiceClient) {
         this.walletRepository = walletRepository;
         this.objectMapper = new ObjectMapper();
         this.entityManager = entityManager;
         this.transactionTrackingService = transactionTrackingService;
+        this.analyticsServiceClient = analyticsServiceClient;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -63,6 +68,26 @@ public class WalletService {
                 throw new RuntimeException("Error while credit for receipt wallet for userId: " + toUsrId);
             }
             transactionTrackingService.updateStatus(request.transactionId(), "PROCESSED");
+
+            // Send events to analytics
+            analyticsServiceClient.sendWalletEvent(new WalletEvent(
+                    UUID.randomUUID().toString(),
+                    request.transactionId(),
+                    fromUsrId,
+                    "DEBIT",
+                    request.amount(),
+                    "USD", // Defaulting to USD as it's not provided in the request
+                    Instant.now()
+            ));
+            analyticsServiceClient.sendWalletEvent(new WalletEvent(
+                    UUID.randomUUID().toString(),
+                    request.transactionId(),
+                    toUsrId,
+                    "CREDIT",
+                    request.amount(),
+                    "USD",
+                    Instant.now()
+            ));
 
             entityManager.refresh(senderWallet);
             entityManager.refresh(recipientWallet);

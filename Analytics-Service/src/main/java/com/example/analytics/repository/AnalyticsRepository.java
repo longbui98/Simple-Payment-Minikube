@@ -77,10 +77,7 @@ public class AnalyticsRepository
                 wallet_id,
                 currency,
                 COUNT(*) AS total_events,
-                SUM(
-                    CASE WHEN event_type = 'DEBIT'
-                         THEN amount ELSE 0 END
-                ) AS total_debit,
+                SUM(amount) AS total_amount,
                 SUM(
                     CASE WHEN event_type = 'CREDIT'
                          THEN amount ELSE 0 END

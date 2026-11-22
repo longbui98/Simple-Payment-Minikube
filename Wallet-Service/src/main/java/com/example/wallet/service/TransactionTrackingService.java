@@ -1,6 +1,7 @@
 package com.example.wallet.service;
 
 import com.example.wallet.data.TransactionEventHistory;
+import com.example.wallet.dto.PaymentProcessingEvent;
 import com.example.wallet.dto.TransactionStatusEvent;
 import com.example.wallet.repository.TransactionTrackingEventRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -13,7 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.services.sqs.SqsClient;
 
+import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 public class TransactionTrackingService {
@@ -22,13 +25,16 @@ public class TransactionTrackingService {
     private final ObjectMapper objectMapper;
     private final SqsClient sqsClient;
     private final String queueUrl;
+    private final AnalyticsServiceClient analyticsServiceClient;
 
     public TransactionTrackingService(TransactionTrackingEventRepository transactionTrackingEventRepository,
-                                      SqsClient sqsClient, @Qualifier("transactionWalletQueueUrl") String queueUrl) {
+                                      SqsClient sqsClient, @Qualifier("transactionWalletQueueUrl") String queueUrl,
+                                      AnalyticsServiceClient analyticsServiceClient) {
         this.transactionTrackingEventRepository = transactionTrackingEventRepository;
         this.objectMapper = new ObjectMapper();
         this.sqsClient = sqsClient;
         this.queueUrl = queueUrl;
+        this.analyticsServiceClient = analyticsServiceClient;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -45,9 +51,33 @@ public class TransactionTrackingService {
             history.setStatus(status);
             transactionTrackingEventRepository.save(history);
             sendTransactionStatusEvent(transactionId, "SUCCEED");
+
+            // Report status event to Analytics
+            analyticsServiceClient.sendProcessingEvent(new PaymentProcessingEvent(
+                    UUID.randomUUID().toString(),
+                    transactionId,
+                    "wallet-service",
+                    status,
+                    null,
+                    null,
+                    null,
+                    Instant.now()
+            ));
         } catch (Exception e) {
             sendTransactionStatusEvent(transactionId, "FAILED");
             log.error("[WALLET SERVICE] Error while storing transaction event {} ", transactionId);
+
+            // Report failure to Analytics
+            analyticsServiceClient.sendProcessingEvent(new PaymentProcessingEvent(
+                    UUID.randomUUID().toString(),
+                    transactionId,
+                    "wallet-service",
+                    "ERROR",
+                    "STAGING_ERROR",
+                    e.getMessage(),
+                    null,
+                    Instant.now()
+            ));
         }
     }
 
