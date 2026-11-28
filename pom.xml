@@ -18,7 +18,9 @@
 
     <modules>
         <module>Payment-API</module>
-        <module>Payment-Processor</module>
+        <module>Payment-Processor2</module>
+        <module>Wallet-Service</module>
+        <module>Analytics-Service</module>
     </modules>
 
     <properties>

@@ -16,16 +16,14 @@ public class DuckDBInitializer implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) throws Exception {
         jdbcTemplate.execute("""
-            CREATE TABLE IF NOT EXISTS payment_transactions (
-                transaction_id VARCHAR PRIMARY KEY,
-                from_user_id VARCHAR,
-                to_user_id VARCHAR,
-                amount DECIMAL(18, 2) NOT NULL,
-                currency VARCHAR(3),
+            CREATE TABLE IF NOT EXISTS payment_transaction_events (
+                event_id VARCHAR PRIMARY KEY,
+                transaction_id VARCHAR NOT NULL,
+                event_type VARCHAR NOT NULL,
                 status VARCHAR NOT NULL,
-                created_at TIMESTAMP NOT NULL,
-                updated_at TIMESTAMP,
-                processing_duration_ms BIGINT
+                amount DECIMAL(18, 2),
+                currency VARCHAR(3),
+                occurred_at TIMESTAMP NOT NULL
             )
             """);
 
@@ -70,24 +68,24 @@ public class DuckDBInitializer implements ApplicationRunner {
             )
             """);
 
-        jdbcTemplate.execute("""
-            SET extension_directories = ['/data/.duckdb/extensions']
-        """);
+        try {
+            jdbcTemplate.execute("INSTALL httpfs");
+            jdbcTemplate.execute("LOAD httpfs");
 
-        jdbcTemplate.execute("INSTALL httpfs");
-        jdbcTemplate.execute("LOAD httpfs");
-
-        jdbcTemplate.execute("""
-            CREATE OR REPLACE SECRET localstack_s3 (
-                TYPE S3,
-                PROVIDER config,
-                KEY_ID 'test',
-                SECRET 'test',
-                REGION 'us-east-1',
-                ENDPOINT 'localstack:4566',
-                URL_STYLE 'path',
-                USE_SSL false
-            )
-        """);
+            jdbcTemplate.execute("""
+                CREATE OR REPLACE SECRET localstack_s3 (
+                    TYPE S3,
+                    PROVIDER config,
+                    KEY_ID 'test',
+                    SECRET 'test',
+                    REGION 'us-east-1',
+                    ENDPOINT 'localstack:4566',
+                    URL_STYLE 'path',
+                    USE_SSL false
+                )
+            """);
+        } catch (Exception e) {
+            System.err.println("Warning: Could not initialize DuckDB S3 extensions: " + e.getMessage());
+        }
     }
 }

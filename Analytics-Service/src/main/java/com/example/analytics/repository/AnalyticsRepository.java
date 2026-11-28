@@ -90,10 +90,14 @@ public class AnalyticsRepository
     }
 
     public List<Map<String, Object>> getOUReports() {
-        return jdbcTemplate.queryForList(
-                """
-                            SELECT * FROM 's3://my-s3files-bucket/ou.csv'
-                        """
-        );
+        try {
+            return jdbcTemplate.queryForList(
+                    """
+                                SELECT * FROM 's3://my-s3files-bucket/ou.csv'
+                            """
+            );
+        } catch (Exception e) {
+            return List.of(Map.of("error", "S3 report unavailable: " + e.getMessage()));
+        }
     }
 }
