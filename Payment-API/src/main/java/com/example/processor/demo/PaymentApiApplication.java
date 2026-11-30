@@ -46,7 +46,7 @@ public class PaymentApiApplication {
 
         log.info("Start process payment");
         return processorClient.post()
-                .uri("/process")
+                .uri("/process-outbox")
                 .body(request)
                 .retrieve()
                 .toEntity(Object.class);

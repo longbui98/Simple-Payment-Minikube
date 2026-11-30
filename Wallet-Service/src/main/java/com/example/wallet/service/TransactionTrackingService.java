@@ -1,5 +1,6 @@
 package com.example.wallet.service;
 
+import com.example.wallet.client.AnalyticsServiceClient;
 import com.example.wallet.data.TransactionEventHistory;
 import com.example.wallet.dto.PaymentProcessingEvent;
 import com.example.wallet.dto.TransactionStatusEvent;

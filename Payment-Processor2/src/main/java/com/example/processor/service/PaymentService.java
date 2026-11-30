@@ -8,6 +8,8 @@ import com.example.processor.utils.ValidatePaymentRequest;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.awspring.cloud.sqs.annotation.SqsListener;
+import io.namastack.outbox.Outbox;
+import io.namastack.outbox.annotation.OutboxHandler;
 import jakarta.persistence.EntityNotFoundException;
 import org.jobrunr.jobs.annotations.Job;
 import org.jobrunr.jobs.annotations.Recurring;
@@ -32,16 +34,65 @@ public class PaymentService {
     private final ObjectMapper objectMapper;
     private final SqsClient sqsClient;
     private final String queueUrl;
+    private final Outbox outboxProducer;
 
     public PaymentService(PaymentRepository repository,
                           @Value("${wallet.url:http://wallet-service}") String walletUrl,
                           SqsClient sqsClient,
-                          @Qualifier("transactionProcessingFailedQueueUrl") String queueUrl, ObjectMapper objectMapper) {
+                          @Qualifier("transactionProcessingFailedQueueUrl") String queueUrl, 
+                          ObjectMapper objectMapper,
+                          Outbox outboxProducer) {
         this.repository = repository;
         this.walletClient = RestClient.builder().baseUrl(walletUrl).build();
         this.objectMapper = objectMapper;
         this.sqsClient = sqsClient;
         this.queueUrl = queueUrl;
+        this.outboxProducer = outboxProducer;
+    }
+
+    @Transactional
+    public Payment processPaymentWithOutbox(PaymentRequest request, String traceId) throws Exception {
+        ValidatePaymentRequest.validateRequest(request, traceId);
+
+        if (Objects.isNull(request.paymentId())) {
+            validateWallet(request);
+
+            Payment payment = new Payment();
+            payment.setAmount(request.amount());
+            payment.setCurrency(request.currency());
+            payment.setStatus("PROCESSING");
+            payment.setFromUsrId(request.fromUsrId());
+            payment.setToUsrId(request.toUsrId());
+            Payment saved = repository.save(payment);
+            log.info("Success saving payment record via Outbox {}", saved.getId());
+
+            outboxProducer.schedule(new PaymentOutboxEvent(
+                    saved.getId(),
+                    saved.getFromUsrId(),
+                    saved.getToUsrId(),
+                    saved.getAmount(),
+                    saved.getCurrency(),
+                    traceId
+            ));
+
+            return saved;
+        }
+
+        return repository.getReferenceById(request.paymentId());
+    }
+
+    @OutboxHandler
+    public void handlePaymentOutboxEvent(PaymentOutboxEvent event) {
+        log.info("Handling outbox event for payment {}", event.paymentId());
+        try {
+            Payment payment = repository.findById(event.paymentId())
+                    .orElseThrow(() -> new EntityNotFoundException("Payment not found: " + event.paymentId()));
+            
+            updateWalletBalance(payment);
+        } catch (Exception e) {
+            log.error("Outbox handler failed for payment {}: {}", event.paymentId(), e.getMessage());
+            throw e; 
+        }
     }
 
     @Transactional
@@ -117,7 +168,12 @@ public class PaymentService {
     @SqsListener(
             value = "${sqs.queue.name}"
     )
-    private void receiveMessage(String message) {
+    public void receiveMessage(String message) {
+        log.info("[PAYMENT SERVICE] Received message from SQS: {}", message);
+        if (objectMapper == null) {
+            log.error("[PAYMENT SERVICE] objectMapper is NULL in receiveMessage!");
+            throw new RuntimeException("objectMapper is null");
+        }
         try {
             TransactionStatusEvent event = objectMapper.readValue(message, TransactionStatusEvent.class);
             var transactionId = event.transactionId();

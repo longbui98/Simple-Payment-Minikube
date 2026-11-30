@@ -35,33 +35,53 @@ public class ProcessorController {
     public ResponseEntity<?> process(@RequestBody PaymentRequest request, HttpServletRequest httpServletRequest) {
         String traceId = httpServletRequest.getHeader("X-Trace-Id");
         try {
-            String key = senderIdKey(request.fromUsrId());
-
-            Long count = redisTemplate.opsForValue().increment(key);
-
-            if (count != null && count == 1) {
-                redisTemplate.expire(key, CACHE_TTL);
-            }
-
-            if (count != null && count > MAX_REQUESTS) {
-                log.error("User Id {} exceeded maximum transactions in 15 seconds", request.fromUsrId());
-                throw new Exception("Maximum request transactions exceeded for userId " + request.fromUsrId());
-            }
+            rateLimit(request.fromUsrId());
             Payment payment = paymentService.processPayment(request, traceId);
-            return ResponseEntity.ok(new PaymentResponse(
-                    payment.getId(),
-                    payment.getAmount(),
-                    payment.getCurrency(),
-                    payment.getStatus(),
-                    payment.getFromUsrId(),
-                    payment.getToUsrId()
-            ));
+            return toResponse(payment);
         } catch (IllegalStateException e) {
             return ResponseEntity.ok(new PaymentResponseError(traceId, e.getMessage()));
         } catch (Exception e) {
             log.error("Error while processing payment record: {}", e.getMessage());
             return ResponseEntity.ok(new PaymentResponseError(traceId, e.getMessage()));
         }
+    }
+
+    @PostMapping("/process-outbox")
+    public ResponseEntity<?> processWithOutbox(@RequestBody PaymentRequest request, HttpServletRequest httpServletRequest) {
+        String traceId = httpServletRequest.getHeader("X-Trace-Id");
+        try {
+            rateLimit(request.fromUsrId());
+            Payment payment = paymentService.processPaymentWithOutbox(request, traceId);
+            return toResponse(payment);
+        } catch (IllegalStateException e) {
+            return ResponseEntity.ok(new PaymentResponseError(traceId, e.getMessage()));
+        } catch (Exception e) {
+            log.error("Error while processing payment record via Outbox: {}", e.getMessage());
+            return ResponseEntity.ok(new PaymentResponseError(traceId, e.getMessage()));
+        }
+    }
+
+    private void rateLimit(String userId) throws Exception {
+        String key = senderIdKey(userId);
+        Long count = redisTemplate.opsForValue().increment(key);
+        if (count != null && count == 1) {
+            redisTemplate.expire(key, CACHE_TTL);
+        }
+        if (count != null && count > MAX_REQUESTS) {
+            log.error("User Id {} exceeded maximum transactions in 15 seconds", userId);
+            throw new Exception("Maximum request transactions exceeded for userId " + userId);
+        }
+    }
+
+    private ResponseEntity<PaymentResponse> toResponse(Payment payment) {
+        return ResponseEntity.ok(new PaymentResponse(
+                payment.getId(),
+                payment.getAmount(),
+                payment.getCurrency(),
+                payment.getStatus(),
+                payment.getFromUsrId(),
+                payment.getToUsrId()
+        ));
     }
 
     @PostMapping("/wallets")
